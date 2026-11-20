@@ -4626,13 +4626,32 @@ function impRevisar(){
       if(!c.termino || c.terminoCalculado){ c.termino = impTermino(c); c.terminoCalculado = !!c.termino; }
     }
     if(!c.termino && c.estado !== 'incompleto'){ c.estado = 'incompleto'; c.problemas.push('Falta el término y no se puede calcular (no hay sesiones ni horas).'); }
-    var ya = porCurso[c.claveCurso + '|' + c.inicio];
-    if(ya && !c.forzarDuplicado){ c.estado = c.estado || 'ya'; c.problemas.push('Ya está en el portal como ' + c.seccion + ' (' + ya.dia + ' ' + ya.ini + '-' + ya.fin + ', ' + ya.aula + ').'); if(c.incluirTocado !== true) c.incluir = false; }
+    /* Lo que ya está en el portal se reconoce bloque por bloque: por la
+       sección si el archivo la trae (dos grupos «- A» y «- E» del mismo
+       curso no se confunden), si no por el nombre del curso. Si un dictado
+       quedó a medias (un día creado y el otro no), solo se crean los días
+       que faltan. */
+    var previos = c.forzarDuplicado ? [] : D.prog.filter(function(p){
+      if(p.activo === 'NO' || p.vigDesde !== c.inicio) return false;
+      return c.seccionManual ? p.seccion === c.seccion : claveCurso(p.curso).join(' ') === c.claveCurso;
+    });
+    c.bloques.forEach(function(b){
+      b.yaEsta = previos.some(function(p){ return p.dia === b.dia && min(p.ini) === min(b.ini); });
+      if(b.yaEsta){ c.hechos = c.hechos || {}; c.hechos[b.dia + b.ini] = 1; }
+    });
+    var ya = previos[0];
+    if(ya && c.bloques.length && c.bloques.every(function(b){ return b.yaEsta; })){
+      c.estado = c.estado || 'ya'; c.problemas.push('Ya está en el portal como ' + ya.seccion + ' (' + ya.dia + ' ' + ya.ini + '-' + ya.fin + ', ' + ya.aula + ').'); if(c.incluirTocado !== true) c.incluir = false;
+    } else if(ya){
+      c.avisos = c.avisos.filter(function(t){ return t.indexOf('Ya tiene en el portal') !== 0; });
+      c.avisos.push('Ya tiene en el portal: ' + c.bloques.filter(function(b){ return b.yaEsta; }).map(function(b){ return b.dia; }).join(', ') + '. Se crean solo los días que faltan.');
+    }
     if(!c.docente) c.problemas.push('Sin docente.');
     else if(c.docentes.length && c.docente === c.docentes[0].nombre && !c.docentes[0].ok) c.problemas.push('«' + c.docente + '» no está en el padrón de Gestión Docente.');
     if(c.estado === 'incompleto' || !c.incluir) return;
     c.bloques.forEach(function(b){
       b.problema = '';
+      if(b.yaEsta) return;                 /* ya existe: no se vuelve a revisar ni a crear */
       var o = {dia:b.dia, ini:b.ini, fin:b.fin, vigDesde:c.inicio, vigHasta:c.termino, activo:'SÍ', docente:c.docente};
       if(b.virtual){ b.aula = 'VIRTUAL'; }
       else {
@@ -4687,7 +4706,7 @@ function pintarImportar(){
     var n = {listo:0, revisar:0, incompleto:0, ya:0, creado:0};
     vis.forEach(function(c){ if(n[c.estado] !== undefined) n[c.estado]++; });
     var aCrear = vis.filter(function(c){ return c.incluir && !c.sinAula && (c.estado === 'listo' || c.estado === 'revisar'); });
-    var bloques = aCrear.reduce(function(s,c){ return s + c.bloques.length; }, 0);
+    var bloques = aCrear.reduce(function(s,c){ return s + c.bloques.filter(function(b){ return !b.yaEsta; }).length; }, 0);
     g += '<p style="font-size:13.5px;margin:4px 0 12px">' + vis.length + ' dictado(s): <strong>' + n.listo + ' listos</strong> · ' + n.revisar + ' por revisar · ' +
          n.incompleto + ' incompletos · ' + n.ya + ' ya cargados' + (n.creado ? ' · ' + n.creado + ' creados en esta sesión' : '') + '.</p>';
     g += '<div style="overflow-x:auto"><table class="table" style="font-size:13px"><thead><tr><th></th><th>Dictado</th><th>Docente</th><th>Alum.</th><th>Inicio → término</th><th>Días, horas y ambiente</th><th>Estado</th></tr></thead><tbody>';

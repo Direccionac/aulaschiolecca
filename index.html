@@ -574,12 +574,15 @@ function larga(s){ var d=aFecha(s); return diaDe(s).toLowerCase()+' '+d.getDate(
 function hoyIso(){ return aIso(new Date()); }
 
 function esFeriado(s){ return FERIADOS[s] || null; }
-/* ¿Ese día se dicta? Fuera del ciclo no, en feriado no, y en la
-   semana 17 solo el 15 y el 16. */
+/* ¿Ese día se dicta? En feriado no, en la semana 17 solo el 15 y el 16.
+   Después del ciclo sigue la oferta corta (PEC, PI, cursos cortos) y todo
+   lo que tenga fechas propias: se dicta salvo domingo, feriado o receso.
+   Lo de carrera no aparece ahí porque su vigencia termina con el ciclo. */
 function esDiaDeClase(s){
   if(esFeriado(s)) return false;
   if(idxDia(s)===6) return false;                       // domingo
   if(s>=CICLO.ini && s<=CICLO.fin) return true;
+  if(s > CICLO.s17fin) return !enReceso(s);
   return CICLO.s17clases.indexOf(s)>=0;
 }
 function semanaDe(s){
@@ -588,7 +591,29 @@ function semanaDe(s){
   if(s > CICLO.fin) return 17;
   return Math.floor(difDias(CICLO.ini, s)/7) + 1;
 }
+/* Hasta dónde se puede mirar en Grilla, Panorama y los calendarios: el
+   31 de diciembre del año siguiente. Avanza solo, así no vuelve a
+   cortarse cuando cambie el año. */
+var VISTA_FIN = (function(){
+  var f = (+hoyIso().slice(0,4) + 1) + '-12-31';
+  return f > CICLO.s17fin ? f : CICLO.s17fin;
+})();
+/* Clave de la semana de una fecha. Dentro del ciclo es su número (1…17);
+   después del ciclo es el lunes de esa semana ('2027-01-04'). Así cada
+   fecha del año siguiente se calcula con su semana real y no con la 17. */
+function semClave(s){
+  var lu = masDias(s, -idxDia(s));
+  if(s <= CICLO.s17fin || lu <= CICLO.s17ini) return semanaDe(s);
+  return lu;
+}
+function fueraDeCiclo(n){ return typeof n === 'string'; }
+function mayus(t){ t = String(t||''); return t.charAt(0).toUpperCase() + t.slice(1); }
+function nombreSemana(n){
+  if(fueraDeCiclo(n)) return 'semana del ' + corta(n) + (n.slice(0,4) !== CICLO.ini.slice(0,4) ? ' de ' + n.slice(0,4) : '');
+  return 'semana ' + n;
+}
 function lunesDe(n){
+  if(fueraDeCiclo(n)) return n;
   if(n>=17) return CICLO.s17ini;
   return masDias(CICLO.ini, (Math.max(1,Math.min(CICLO.semanas,n))-1)*7);
 }
@@ -611,7 +636,13 @@ function fechasClase(dia, desde, hasta){
   return {fechas:out, saltadas:saltadas};
 }
 function topeCiclo(){ return CICLO.fin; }
-S.semana = semanaDe(hoyIso());
+/* Fin real de un dictado: el del ciclo, o el suyo si sigue después
+   (oferta corta que termina en 2027, cursos de verano...). */
+function topeDe(p){
+  var h = p ? vigenciaDe(p).hasta : '';
+  return (h && h > CICLO.fin && h !== '9999-12-31') ? h : CICLO.fin;
+}
+S.semana = semClave(hoyIso());
 
 /* ---------- vigencia de un dictado ----------
    Mientras el libro de Auditoría no traiga columnas de fecha, se leen
@@ -724,7 +755,7 @@ function textoAlcance(c){
   if(!c.desde && !c.hasta) return 'Todo el ciclo';
   var a = alcanceDe(c);
   if(a.desde === a.hasta) return 'Solo el ' + corta(a.desde);
-  if(a.hasta >= CICLO.fin) return 'Desde el ' + corta(a.desde) + ' hasta fin de ciclo';
+  if(a.hasta === CICLO.fin) return 'Desde el ' + corta(a.desde) + ' hasta fin de ciclo';
   return corta(a.desde) + ' → ' + corta(a.hasta);
 }
 /* Aviso honesto: esta vigencia se leyo del texto, no vino de la hoja. */
@@ -747,7 +778,10 @@ function vigente(sem){
     var elegida = null;
     arr.forEach(function(c){
       var a = alcanceDe(c);
-      if(f < a.desde || f > a.hasta) return;
+      /* Un cambio sin fechas es permanente (así lo lee también la sala):
+         después del ciclo sigue valiendo para lo que continúa dictándose. */
+      var h = (!c.hasta && f > CICLO.s17fin) ? '9999-12-31' : a.hasta;
+      if(f < a.desde || f > h) return;
       if(!elegida || (c.ts||'') > (elegida.ts||'')) elegida = c;
     });
     return elegida;
@@ -775,7 +809,7 @@ function vigente(sem){
 /* Lo que de verdad se dicta un día concreto. */
 function activosEnFecha(f){
   var d = diaDe(f);
-  return vigente(semanaDe(f)).filter(function(p){
+  return vigente(semClave(f)).filter(function(p){
     return p.activo==='SÍ' && p.enFecha!==false && p.dia===d;
   });
 }
@@ -1295,12 +1329,13 @@ function abrirDictado(p){
        '<span class="pie">' + esc(larga(p.fechaRef)) + '</span></span></label>';
   g += '<label><input type="radio" name="rAlc" value="rango"><span>Entre dos fechas' +
        '<span class="pie">Para dos, tres o las clases que indiques</span></span></label>';
-  g += '<label><input type="radio" name="rAlc" value="ciclo"><span>Desde esa fecha hasta fin de ciclo' +
-       '<span class="pie">Termina el ' + esc(corta(topeCiclo())) + ', última semana de clases</span></span></label>';
+  var tope = topeDe(p), sigue = tope > CICLO.fin;
+  g += '<label><input type="radio" name="rAlc" value="ciclo"><span>' + (sigue ? 'Desde esa fecha hasta que termine el curso' : 'Desde esa fecha hasta fin de ciclo') +
+       '<span class="pie">Termina el ' + esc(corta(tope)) + (sigue ? ' de ' + tope.slice(0,4) : ', última semana de clases') + '</span></span></label>';
   g += '</div>';
   g += '<div class="rejilla-campos" style="margin-top:12px">';
-  g += '<div class="field"><label>Desde</label><input class="input" id="rDesde" type="date" value="'+esc(p.fechaRef)+'" min="'+esc(CICLO.ini)+'" max="'+esc(CICLO.s17fin)+'"></div>';
-  g += '<div class="field"><label>Hasta</label><input class="input" id="rHasta" type="date" value="'+esc(p.fechaRef)+'" min="'+esc(CICLO.ini)+'" max="'+esc(CICLO.s17fin)+'"></div>';
+  g += '<div class="field"><label>Desde</label><input class="input" id="rDesde" type="date" value="'+esc(p.fechaRef)+'" min="'+esc(CICLO.ini)+'" max="'+esc(VISTA_FIN)+'"></div>';
+  g += '<div class="field"><label>Hasta</label><input class="input" id="rHasta" type="date" value="'+esc(p.fechaRef)+'" min="'+esc(CICLO.ini)+'" max="'+esc(VISTA_FIN)+'"></div>';
   g += '</div>';
   g += '<div id="rCal" style="margin-top:12px"></div>';
   g += '<div class="field" style="margin-top:14px"><label>Motivo (queda en el historial)</label><input class="input" id="rMotivo" placeholder="Ej.: el taller necesita mesas de corte"></div>';
@@ -1321,7 +1356,7 @@ function abrirDictado(p){
   function alcance(){
     var m = modo(), desde = el('rDesde').value || p.fechaRef, hasta = el('rHasta').value || desde;
     if(m==='una')   hasta = desde;
-    if(m==='ciclo') hasta = topeCiclo();
+    if(m==='ciclo') hasta = topeDe(p);
     if(hasta < desde) hasta = desde;
     return {modo:m, desde:desde, hasta:hasta};
   }
@@ -1356,7 +1391,7 @@ function abrirDictado(p){
     var g2 = '<div class="cal"><div class="cal-cab">' +
       '<button id="calAtras"'+(mesPrev < CICLO.ini.slice(0,7) ? ' disabled' : '')+'>‹</button>' +
       '<b>'+MESES[M]+' '+Y+'</b>' +
-      '<button id="calAdel"'+(mesSig > CICLO.s17fin.slice(0,7) ? ' disabled' : '')+'>›</button>' +
+      '<button id="calAdel"'+(mesSig > VISTA_FIN.slice(0,7) ? ' disabled' : '')+'>›</button>' +
       '</div><div class="cal-rej">'+celdas+'</div></div>';
 
     if(r.fechas.length){
@@ -1374,7 +1409,7 @@ function abrirDictado(p){
             r.saltadas.map(function(f){ return esc(corta(f)+' ('+FERIADOS[f]+')'); }).join(', ') +
             ': no se dicta en feriado.</div>';
     }
-    if(a.hasta > CICLO.fin){
+    if(a.hasta >= CICLO.s17ini && a.desde <= CICLO.s17fin){
       g2 += '<div style="margin-top:5px;font-size:12px;opacity:.62">La semana 17 es de sustentaciones. Solo el 15 y el 16 de diciembre hay clase, y solo para los cursos que no la tuvieron en la semana de evaluación.</div>';
     }
     el('rCal').innerHTML = g2;
@@ -1512,9 +1547,9 @@ function abrirColocar(aula, dia, desde, hasta, dur, fDesde, fHasta){
     '<div class="field" style="margin-top:10px"><label>Motivo o detalle</label>' +
     '<input class="input" id="eMotivo" placeholder="Queda en el historial"></div>' +
     '<div class="rejilla-campos"><div class="field"><label>Desde</label>' +
-    '<input class="input" id="eDesde" type="date" value="'+esc(fDesde || fechaDe(dia, S.semana))+'" min="'+esc(CICLO.ini)+'" max="'+esc(CICLO.s17fin)+'"></div>' +
+    '<input class="input" id="eDesde" type="date" value="'+esc(fDesde || fechaDe(dia, S.semana))+'" min="'+esc(CICLO.ini)+'" max="'+esc(VISTA_FIN)+'"></div>' +
     '<div class="field"><label>Hasta (vacío = un solo día)</label>' +
-    '<input class="input" id="eHasta" type="date" value="'+esc(fHasta && fHasta!==fDesde ? fHasta : '')+'" min="'+esc(CICLO.ini)+'" max="'+esc(CICLO.s17fin)+'"></div></div>' +
+    '<input class="input" id="eHasta" type="date" value="'+esc(fHasta && fHasta!==fDesde ? fHasta : '')+'" min="'+esc(CICLO.ini)+'" max="'+esc(VISTA_FIN)+'"></div></div>' +
     '<div id="eCuantas" style="font-size:13px;opacity:.72;margin:8px 0 4px"></div>' +
     '<div id="eValida" style="margin-top:12px"></div>' +
     '<button class="btn btn-primary btn-block" id="eEnviar">Proponer el evento</button></div>';
@@ -1676,7 +1711,7 @@ function resumenCambio(p, n){
   var cuando = '';
   if(n.desde){
     cuando = n.desde===n.hasta ? ' (solo el '+corta(n.desde)+')'
-           : (n.hasta>=CICLO.fin ? ' (desde el '+corta(n.desde)+' hasta fin de ciclo, '+n.nClases+' clases)'
+           : (n.hasta===CICLO.fin ? ' (desde el '+corta(n.desde)+' hasta fin de ciclo, '+n.nClases+' clases)'
                                  : ' ('+n.nClases+' clases, '+corta(n.desde)+' → '+corta(n.hasta)+')');
   }
   return p.seccion + ' ' + p.dia.slice(0,3).toLowerCase() + ' ' + p.horario + ' — ' + (partes.length ? partes.join(' · ') : 'sin variación') + cuando;
@@ -1743,7 +1778,7 @@ function rangoVista(clave, defecto){
 function alCambiarRango(clave){
   return function(){
     var st = S[clave];
-    S.semana = semanaDe(st.desde); st.semRef = S.semana;
+    S.semana = semClave(st.desde); st.semRef = S.semana;
     render();
   };
 }
@@ -1789,7 +1824,7 @@ function vPanorama(){
       '<label class="seg-opt"><input type="radio" name="panModo" value="fechas"'+(porSemana?'':' checked')+'>Por fechas</label>' +
     '</div></div>' +
     (porSemana
-      ? '<p style="font-size:13px;opacity:.65;margin:0 0 10px">Semana '+(S.semana||1)+' · '+esc(corta(fechas[0]))+' – '+esc(corta(fechas[5]))+'. Cambia de semana con las flechas de arriba.</p>'
+      ? '<p style="font-size:13px;opacity:.65;margin:0 0 10px">'+esc(mayus(nombreSemana(S.semana||1)))+' · '+esc(corta(fechas[0]))+' – '+esc(corta(fechas[5]))+'. Cambia de semana con las flechas de arriba.</p>'
       : calRangoHtml('panCal', st)) +
     '</div>';
   if(!porSemana) g += avisoTope(st, fechas);
@@ -1848,7 +1883,7 @@ function vPanorama(){
   document.querySelectorAll('.heat-celda').forEach(function(b){
     b.onclick = function(){
       var f = b.dataset.fecha;
-      S.semana = semanaDe(f);
+      S.semana = semClave(f);
       S.grCal = {desde:f, hasta:f, mes:f.slice(0,7), semRef:S.semana, abierto:false, sel:false};
       S.dia = diaDe(f); S.tab = 'grilla'; render();
     };
@@ -1891,7 +1926,7 @@ function vGrilla(){
   /* Con una búsqueda puesta, o con varias fechas, solo los ambientes que tienen
      algo; con una sola fecha y sin búsqueda, todo el edificio en uso esa semana. */
   function filasDe(x){
-    var base = (S.q || variosDias) ? x.act : vigente(semanaDe(x.f)).filter(function(p){ return p.activo==='SÍ'; });
+    var base = (S.q || variosDias) ? x.act : vigente(semClave(x.f)).filter(function(p){ return p.activo==='SÍ'; });
     var lista = D.aulas.filter(function(a){ return base.some(function(p){ return p.aula===a.aula; }); }).slice();
     base.forEach(function(p){
       if(p.aula && !lista.some(function(a){return a.aula===p.aula;})) lista.push({aula:p.aula, tipo:'Sin ambiente físico', aforo:'—'});
@@ -1903,6 +1938,7 @@ function vGrilla(){
     return '<div style="margin:'+(idx?'26px':'2px')+' 0 4px;display:flex;align-items:baseline;gap:10px;flex-wrap:wrap">' +
       '<h3 style="font-size:19px">'+esc(larga(x.f).charAt(0).toUpperCase()+larga(x.f).slice(1))+'</h3>' +
       (fer ? '<span class="tag tag-accent-2">Feriado · '+esc(fer)+' · no se dicta</span>'
+           : enReceso(x.f) ? '<span class="tag tag-neutral">Receso de fin de año · no se dicta</span>'
            : '<span style="font-size:13px;opacity:.6">'+x.act.length+' dictado(s)</span>') + '</div>';
   }
 
@@ -2208,7 +2244,7 @@ function vLibres(){
   var cacheSem = {}, cacheFecha = {};
   function actDe(f){
     if(cacheFecha[f]) return cacheFecha[f];
-    var n = semanaDe(f);
+    var n = semClave(f);
     if(!cacheSem[n]) cacheSem[n] = vigente(n);
     var d = diaDe(f);
     return cacheFecha[f] = cacheSem[n].filter(function(p){ return p.activo==='SÍ' && p.enFecha!==false && p.dia===d; });
@@ -2461,7 +2497,7 @@ function vAlertas(){
     return v.hasta < CICLO.fin && v.hasta >= hoy && v.hasta < masDias(hoy, 21);
   });
   var g = '<h2 class="titulo">Alertas y conflictos</h2>' +
-    '<p class="entrada">Todo esto se recalcula sobre la semana ' + S.semana + ' del ciclo, con la base, los cambios aprobados que cubren esas fechas y los feriados descontados. Si mueves un dictado o cambias de semana, la lista cambia sola.</p>';
+    '<p class="entrada">Todo esto se recalcula sobre la ' + nombreSemana(S.semana) + (fueraDeCiclo(S.semana) ? ', después del ciclo,' : ' del ciclo,') + ' con la base, los cambios aprobados que cubren esas fechas y los feriados descontados. Si mueves un dictado o cambias de semana, la lista cambia sola.</p>';
 
   /* Los feriados no son un conflicto, pero sí una clase que no se dicta.
      Conviene verlos juntos para decidir qué se resume y cuándo. */
@@ -2940,27 +2976,39 @@ function enlazarFiltros(){
    semana tipo sin fechas. */
 function pintarSemana(){
   var n = S.semana, lu = lunesDe(n), sa = masDias(lu, 5);
-  var esta = semanaDe(hoyIso());
+  var esta = semClave(hoyIso());
   var fers = [];
   for(var k=0;k<6;k++){ var f = masDias(lu,k); if(esFeriado(f)) fers.push({f:f, n:FERIADOS[f]}); }
 
-  var rot = (n>=17 ? 'Semana 17 · sustentaciones' : 'Semana '+n+' de '+CICLO.semanas);
+  /* Después de la semana 17 la barra sigue avanzando por semanas de
+     calendario, para ver la oferta corta del año siguiente. */
+  var fuera = fueraDeCiclo(n);
+  var ant = fuera ? semClave(masDias(n, -7)) : Math.max(1, n-1);
+  var sig = fuera ? masDias(n, 7) : (n>=17 ? masDias(CICLO.s17ini, 7) : n+1);
+  var haySig = lunesDe(sig) <= VISTA_FIN;
+  var rot = fuera ? 'Después del ciclo · ' + nombreSemana(n)
+          : (n>=17 ? 'Semana 17 · sustentaciones' : 'Semana '+n+' de '+CICLO.semanas);
   var sub = corta(lu)+' – '+corta(sa)+(n===esta ? ' · en curso' : '');
   var g = '<span class="nav">' +
-    '<button id="semAtras" aria-label="Semana anterior"'+(n<=1?' disabled':'')+'>‹</button>' +
-    '<button id="semAdel" aria-label="Semana siguiente"'+(n>=17?' disabled':'')+'>›</button></span>' +
+    '<button id="semAtras" aria-label="Semana anterior"'+(n===1?' disabled':'')+'>‹</button>' +
+    '<button id="semAdel" aria-label="Semana siguiente"'+(haySig?'':' disabled')+'>›</button></span>' +
     '<span class="rot">'+esc(rot)+'</span>' +
     '<span class="sub">'+esc(sub)+'</span>';
   if(n!==esta) g += '<button class="btn btn-ghost" id="semHoy" style="font-size:13px">Volver a esta semana</button>';
   fers.forEach(function(x){
     g += '<span class="tag tag-accent-2">'+esc(diaDe(x.f).slice(0,3)+' '+corta(x.f)+' · '+x.n+', no se dicta')+'</span>';
   });
-  if(n>=17) g += '<span class="tag tag-neutral">Solo hay clase el 15 y el 16, para los cursos que no la tuvieron en evaluación</span>';
+  if(n===17) g += '<span class="tag tag-neutral">Solo hay clase el 15 y el 16, para los cursos que no la tuvieron en evaluación</span>';
+  if(fuera){
+    var rec = [0,1,2,3,4,5].some(function(k){ return enReceso(masDias(lu, k)); });
+    g += '<span class="tag tag-neutral">' + (rec ? 'Receso de fin de año: no se dicta'
+         : 'Fuera del ciclo: solo oferta corta y lo que tenga fechas propias') + '</span>';
+  }
   el('barraSemana').innerHTML = g;
   var a = el('semAtras'), b = el('semAdel'), h = el('semHoy');
-  if(a) a.onclick = function(){ S.semana = Math.max(1, S.semana-1); render(); };
-  if(b) b.onclick = function(){ S.semana = Math.min(17, S.semana+1); render(); };
-  if(h) h.onclick = function(){ S.semana = semanaDe(hoyIso()); render(); };
+  if(a) a.onclick = function(){ S.semana = ant; render(); };
+  if(b) b.onclick = function(){ if(haySig){ S.semana = sig; render(); } };
+  if(h) h.onclick = function(){ S.semana = semClave(hoyIso()); render(); };
 }
 
 /* ---------- armado general ---------- */
@@ -3143,6 +3191,11 @@ function vHorarios(){
    ════════════════════════════════════════════════════════════════ */
 var OCUP = (function () {
   var ABIERTO_D = '0000-01-01', ABIERTO_H = '9999-12-31';
+  /* Un dictado sin fecha de término (la carrera, casi todo GT15) termina
+     con el ciclo, igual que en la Grilla. Sin esto, la carrera 2026-II
+     «ocupaba» las aulas para siempre y no dejaba programar el verano.
+     En el servidor es la propiedad FIN_CICLO. */
+  var FIN_SIN_FECHA = (typeof CICLO !== 'undefined' && CICLO.s17fin) ? CICLO.s17fin : '';
   var MESES = { ene: 1, feb: 2, mar: 3, abr: 4, may: 5, jun: 6, jul: 7, ago: 8, set: 9, sep: 9, oct: 10, nov: 11, dic: 12 };
   var NUMDIA = { 'Domingo': 0, 'Lunes': 1, 'Martes': 2, 'Miércoles': 3, 'Jueves': 4, 'Viernes': 5, 'Sábado': 6 };
 
@@ -3225,14 +3278,14 @@ var OCUP = (function () {
       if (String(q.activo).toUpperCase() === 'NO') return;
       aplicar({ id: String(q.id), etiqueta: q.seccion + ' (' + hhmm(q.ini) + '-' + hhmm(q.fin) + ', ' + q.curso + ')',
                 aula: String(q.aula), dia: q.dia, ini: hhmm(q.ini), fin: hhmm(q.fin),
-                vigDesde: q.vigDesde || '', vigHasta: q.vigHasta || '', fechas: q.fechas || '' }, String(q.id));
+                vigDesde: q.vigDesde || '', vigHasta: q.vigHasta || FIN_SIN_FECHA, fechas: q.fechas || '' }, String(q.id));
     });
     aprob.forEach(function (c) {
       if (c.accion !== 'evento' || !c.aula || !c.dia) return;
       var a = alcance(c);
       aplicar({ id: 'ev-' + c.cid, etiqueta: 'Evento «' + (c.titulo || c.resumen || c.cid) + '» (' + hhmm(c.ini) + '-' + hhmm(c.fin) + ')',
                 aula: String(c.aula), dia: c.dia, ini: hhmm(c.ini), fin: hhmm(c.fin),
-                vigDesde: a.desde === ABIERTO_D ? '' : a.desde, vigHasta: a.hasta === ABIERTO_H ? '' : a.hasta, fechas: '' }, 'ev-' + c.cid);
+                vigDesde: a.desde === ABIERTO_D ? '' : a.desde, vigHasta: a.hasta === ABIERTO_H ? FIN_SIN_FECHA : a.hasta, fechas: '' }, 'ev-' + c.cid);
     });
     return out;
   }
@@ -3712,7 +3765,7 @@ function franjaActual(){
 function ocupacionSemana(ref){
   /* enFecha es lo que descarta lo ya cerrado y los bootcamps fuera de su
      fecha: sin ese filtro un programa vencido seguiría ocupando el aula. */
-  var vivos = vigente(semanaDe(ref)).filter(function(p){
+  var vivos = vigente(semClave(ref)).filter(function(p){
     return p.activo === 'SÍ' && p.enFecha !== false;
   });
   var mapa = {};
@@ -3783,7 +3836,7 @@ function calRangoHtml(id, st){
       ['Lu','Ma','Mi','Ju','Vi','Sá','Do'].map(function(d){ return '<div style="opacity:.55;padding:4px 0">'+d+'</div>'; }).join('');
   for(var k=0;k<42;k++){
     var f = masDias(ini, k);
-    var fuera = f < CICLO.ini || f > CICLO.s17fin, fer = esFeriado(f), dom = idxDia(f)===6;
+    var fuera = f < CICLO.ini || f > VISTA_FIN, fer = esFeriado(f), dom = idxDia(f)===6;
     var cls = 'cal-d' + (f.slice(0,7)!==st.mes ? ' otro' : '') + (dom ? ' dom' : '') + (fer ? ' fer' : '') + (f===hoyIso() ? ' hoy' : '') +
       (a0 && f===a0 || b0 && f===b0 ? ' borde' : (a0 && f>a0 && f<b0 ? ' en' : ''));
     h += '<button type="button" class="'+cls+'" '+(fuera?'disabled ':'')+'data-cal-f="'+f+'" title="'+
@@ -3875,7 +3928,7 @@ function calRangoBind(id, onCambio){
     if(a==='mes'){ var y2 = +hoy.slice(0,4), m2 = +hoy.slice(5,7); r = [hoy.slice(0,7)+'-01', aIso(new Date(y2, m2, 0, 12))]; }
     if(!r) return;
     if(r[0] < CICLO.ini) r[0] = CICLO.ini;
-    if(r[1] > CICLO.s17fin) r[1] = CICLO.s17fin;
+    if(r[1] > VISTA_FIN) r[1] = VISTA_FIN;
     fijar(r);
   };
 }
@@ -4221,7 +4274,7 @@ var RECESOS = [['2026-12-21','2027-01-03']];
                '2027-07-28':'Fiestas Patrias','2027-07-29':'Fiestas Patrias'};
   for(var k in extra) if(!FERIADOS[k]) FERIADOS[k] = extra[k];
 })();
-function enReceso(f){ return RECESOS.some(function(r){ return f >= r[0] && f <= r[1]; }); }
+function enReceso(f){ return (RECESOS || []).some(function(r){ return f >= r[0] && f <= r[1]; }); }
 
 var IMP_COLS = {campana:'CAMPAÑA', modalidad:'MODALIDAD', programa:'PROGRAMA', tipo:'TIPO DE PROGRAMA',
   horas:'HORAS', sesiones:'SESIONES', frecuencia:'FRECUENCIA', inicio:'FECHA DE INICIO',
@@ -4464,6 +4517,15 @@ function impSugerirAula(c, b, o, lista){
   return limpio || conAforo || '';
 }
 
+/* El ambiente escrito en el archivo, con el nombre exacto del catálogo
+   («hall posterior» → «Hall posterior», «202.0» → «202»). */
+function impAulaCat(t){
+  t = String(t || '').trim().replace(/^(\d+)\.0+$/, '$1');
+  if(!t) return '';
+  if(sinTildes(t) === 'VIRTUAL') return 'VIRTUAL';
+  var s = sinTildes(t), hit = D.aulas.filter(function(a){ return sinTildes(a.aula) === s; })[0];
+  return hit ? hit.aula : t;
+}
 /* Arma el modelo desde las filas del plan. */
 function impDesdeFilas(filas){
   var cab = -1;
@@ -4474,6 +4536,13 @@ function impDesdeFilas(filas){
   if(cab < 0) return {error:'No encontré la fila de encabezados (CAMPAÑA, PROGRAMA, …).'};
   var hdr = filas[cab].map(function(x){ return sinTildes(x).trim(); }), col = {};
   for(var k in IMP_COLS) col[k] = hdr.indexOf(sinTildes(IMP_COLS[k]));
+  /* Columnas opcionales del formato de carga: si el archivo ya trae el
+     ambiente decidido, se respeta (solo se revisa que esté libre). «AULA»
+     vale para todos los días; «AULA 2.º DÍA» para el segundo, si cambia. */
+  col.aula = hdr.indexOf('AULA');
+  col.seccion = hdr.indexOf('SECCION');
+  col.aula2 = -1;
+  hdr.forEach(function(h, i){ if(col.aula2 < 0 && /^AULA\s*(2|SEGUND)/.test(h)) col.aula2 = i; });
   var anios = {};
   filas.forEach(function(f){ (f.join(' ').match(/\b20\d{2}\b/g) || []).forEach(function(y){ anios[y] = (anios[y]||0)+1; }); });
   var anio = Object.keys(anios).sort(function(a,b){ return anios[b]-anios[a]; })[0] || String(new Date().getFullYear());
@@ -4487,6 +4556,7 @@ function impDesdeFilas(filas){
              sesiones: /SESION/.test(sinTildes(v('sesiones'))) ? (parseInt((v('sesiones').match(/\d+/)||[])[0], 10) || 0) : 0,
              inicioTxt: v('inicio'), terminoTxt: v('termino'), diasTxt: v('dias'), horarioTxt: v('horario'),
              docenteTxt: v('docente'), alumnos: (v('meta').match(/\d+/)||[''])[0], avisos: [], incluir: true};
+    if(v('seccion')) c.seccionManual = v('seccion').toUpperCase().replace(/\s+/g,'-');
     c.inicio = impFecha(c.inicioTxt, anio);
     if(/\d{1,2}\/\d{1,2}\s+[A-Z]/i.test(sinTildes(c.inicioTxt))) c.avisos.push('El plan trae dos fechas de inicio (dos grupos): se tomó la primera.');
     c.termino = impFecha(c.terminoTxt, anio); c.terminoCalculado = false;
@@ -4496,6 +4566,11 @@ function impDesdeFilas(filas){
     }
     var dd = impDias(c.diasTxt, c.horarioTxt, c.modalidad);
     c.bloques = dd.bloques; c.avisos = c.avisos.concat(dd.avisos);
+    var a1 = impAulaCat(v('aula')), a2 = impAulaCat(v('aula2')) || a1;
+    c.bloques.forEach(function(b, j){
+      var a = j === 0 ? a1 : a2;
+      if(a){ b.aula = a; b.aulaManual = true; b.virtual = (a === 'VIRTUAL'); }
+    });
     var docs = partirDocentes(c.docenteTxt).map(emparejarDocente);
     c.docentes = docs;
     c.docente = docs.length ? docs[0].nombre : '';
@@ -4658,6 +4733,7 @@ function pintarImportar(){
     if(!soyAdmin()) g += '<p style="font-size:12.5px;opacity:.65">Los dictados nuevos quedan pendientes en un solo lote: a quienes autorizan les llega un correo y los aprueban juntos.</p>';
   } else {
     g += '<p style="font-size:13.5px;opacity:.75;max-width:70ch">Descarga la pestaña del Plan de inicio como CSV (Archivo → Descargar → CSV) y súbela, pega las filas, o tráela directo si la sala tiene configurada la hoja. Luego eliges la campaña.</p>' +
+         '<p style="font-size:12.5px;opacity:.65;max-width:70ch">Si el archivo ya trae los ambientes decididos, agrega las columnas <b>AULA</b> (para todos los días) y, si el segundo día cambia, <b>AULA 2.º DÍA</b>: se respetan y solo se revisa que estén libres. Con la columna <b>SECCIÓN</b> cada grupo lleva la clave que tú le pongas. Un curso que cambia de ambiente a mitad del periodo va en dos filas, cada una con sus fechas.</p>' +
          '<button class="btn btn-secondary" id="impCerrar">Cerrar</button>';
   }
   el('impCuerpo').innerHTML = g;

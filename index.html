@@ -4414,7 +4414,9 @@ function emparejarEn(nombre, lista){
     if(!mejor || puntos > mejor.puntos){ mejor = {nombre:cand, puntos:puntos}; empate = false; }
     else if(puntos === mejor.puntos) empate = true;
   });
-  if(mejor && (mejor.puntos >= 2 || (mejor.puntos === 1 && !empate && t.length <= 2)) && !(empate && mejor.puntos < 2))
+  /* Con nombre y apellido en el plan tienen que coincidir los dos: «Valeria
+     Mejía» no es «MEJÍA CARRIÓN Edith» (docente nueva, mismo apellido). */
+  if(mejor && (mejor.puntos >= 2 || (mejor.puntos === 1 && !empate && t.length <= 1)) && !(empate && mejor.puntos < 2))
     return {nombre: mejor.nombre, ok: enPadron(mejor.nombre)};
   return null;
 }
@@ -4430,6 +4432,13 @@ function impTipo(txt){
   if(/TALLER/.test(s)) return 'TALLER';
   if(/CURSO/.test(s)) return 'CURSO CORTO';
   return 'PEC';
+}
+function impPrefTipo(t){
+  t = sinTildes(t);
+  if(/LABORAT/.test(t)) return 'Laboratorio';
+  if(/TALLER|MAQUINA|MARROQUIN/.test(t)) return 'Aula/Taller';
+  if(/TEORIC/.test(t)) return 'Teórica';
+  return '';
 }
 function impTipoAmbiente(curso){
   var s = sinTildes(curso);
@@ -4498,7 +4507,7 @@ function impProbarAula(aula, o, lista, alumnos){
   return {ok:true, motivo:''};
 }
 function impSugerirAula(c, b, o, lista){
-  var pref = impTipoAmbiente(c.curso);
+  var pref = c.tipoAulaPref || impTipoAmbiente(c.curso);
   var cands = D.aulas.filter(function(a){ return a.aula !== 'VIRTUAL' && (!/POLIVALENTE/i.test(a.aula) || parseInt(c.alumnos,10) <= parseInt(a.aforo,10)); })
     .map(function(a){ return a.aula; });
   /* primero el tipo que pide el curso; dentro de cada grupo, las aulas
@@ -4541,8 +4550,11 @@ function impDesdeFilas(filas){
      vale para todos los días; «AULA 2.º DÍA» para el segundo, si cambia. */
   col.aula = hdr.indexOf('AULA');
   col.seccion = hdr.indexOf('SECCION');
-  col.aula2 = -1;
-  hdr.forEach(function(h, i){ if(col.aula2 < 0 && /^AULA\s*(2|SEGUND)/.test(h)) col.aula2 = i; });
+  col.aula2 = -1; col.tipoAula = -1;
+  hdr.forEach(function(h, i){
+    if(col.aula2 < 0 && /^AULA\s*(2|SEGUND)/.test(h)) col.aula2 = i;
+    if(col.tipoAula < 0 && /^TIPO DE (AULA|AMBIENTE)/.test(h)) col.tipoAula = i;
+  });
   var anios = {};
   filas.forEach(function(f){ (f.join(' ').match(/\b20\d{2}\b/g) || []).forEach(function(y){ anios[y] = (anios[y]||0)+1; }); });
   var anio = Object.keys(anios).sort(function(a,b){ return anios[b]-anios[a]; })[0] || String(new Date().getFullYear());
@@ -4566,10 +4578,15 @@ function impDesdeFilas(filas){
     }
     var dd = impDias(c.diasTxt, c.horarioTxt, c.modalidad);
     c.bloques = dd.bloques; c.avisos = c.avisos.concat(dd.avisos);
-    var a1 = impAulaCat(v('aula')), a2 = impAulaCat(v('aula2')) || a1;
+    /* «TIPO DE AULA» (Teórica, Taller, Laboratorio) manda sobre lo que
+       se deduce del nombre del curso; si trae un número, «Taller (109)»,
+       ese ambiente queda pedido. */
+    c.tipoAulaPref = impPrefTipo(v('tipoAula'));
+    var nAula = (v('tipoAula').match(/\b(\d{3})\b/) || [])[1];
+    var a1 = impAulaCat(v('aula')) || (nAula ? impAulaCat(nAula) : ''), a2 = impAulaCat(v('aula2')) || a1;
     c.bloques.forEach(function(b, j){
       var a = j === 0 ? a1 : a2;
-      if(a){ b.aula = a; b.aulaManual = true; b.virtual = (a === 'VIRTUAL'); }
+      if(a && !b.virtual){ b.aula = a; b.aulaManual = true; b.virtual = (a === 'VIRTUAL'); }
     });
     var docs = partirDocentes(c.docenteTxt).map(emparejarDocente);
     c.docentes = docs;
@@ -4659,7 +4676,7 @@ function impRevisar(){
         if(!b.aula){ b.problema = 'No hay ambiente libre a esa hora en todo el periodo: elige uno.'; }
         else {
           var r = impProbarAula(b.aula, o, lista, c.alumnos); if(!r.ok || r.aforo) b.problema = r.motivo;
-          var pref = impTipoAmbiente(c.curso), tipoAula = (ambienteDe(b.aula)||{}).tipo || '';
+          var pref = c.tipoAulaPref || impTipoAmbiente(c.curso), tipoAula = (ambienteDe(b.aula)||{}).tipo || '';
           if(!b.aulaManual && tipoAula !== pref && !b.problema) b.problema = 'No hay ' + pref.toLowerCase() + ' libre: se sugiere el ' + b.aula + ' (' + tipoAula + '). Confírmalo o cámbialo.';
         }
       }
@@ -4752,7 +4769,7 @@ function pintarImportar(){
     if(!soyAdmin()) g += '<p style="font-size:12.5px;opacity:.65">Los dictados nuevos quedan pendientes en un solo lote: a quienes autorizan les llega un correo y los aprueban juntos.</p>';
   } else {
     g += '<p style="font-size:13.5px;opacity:.75;max-width:70ch">Descarga la pestaña del Plan de inicio como CSV (Archivo → Descargar → CSV) y súbela, pega las filas, o tráela directo si la sala tiene configurada la hoja. Luego eliges la campaña.</p>' +
-         '<p style="font-size:12.5px;opacity:.65;max-width:70ch">Si el archivo ya trae los ambientes decididos, agrega las columnas <b>AULA</b> (para todos los días) y, si el segundo día cambia, <b>AULA 2.º DÍA</b>: se respetan y solo se revisa que estén libres. Con la columna <b>SECCIÓN</b> cada grupo lleva la clave que tú le pongas. Un curso que cambia de ambiente a mitad del periodo va en dos filas, cada una con sus fechas.</p>' +
+         '<p style="font-size:12.5px;opacity:.65;max-width:70ch">Si el archivo ya trae los ambientes decididos, agrega las columnas <b>AULA</b> (para todos los días) y, si el segundo día cambia, <b>AULA 2.º DÍA</b>: se respetan y solo se revisa que estén libres. Con la columna <b>SECCIÓN</b> cada grupo lleva la clave que tú le pongas, y con <b>TIPO DE AULA</b> (Teórica, Taller, Laboratorio) eliges qué ambiente se le busca. Un curso que cambia de ambiente a mitad del periodo va en dos filas, cada una con sus fechas.</p>' +
          '<button class="btn btn-secondary" id="impCerrar">Cerrar</button>';
   }
   el('impCuerpo').innerHTML = g;

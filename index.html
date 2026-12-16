@@ -582,8 +582,14 @@ function esDiaDeClase(s){
   if(esFeriado(s)) return false;
   if(idxDia(s)===6) return false;                       // domingo
   if(s>=CICLO.ini && s<=CICLO.fin) return true;
+  /* Semana 17 (14 al 19 dic): la regla de sustentaciones es de CARRERA.
+     La oferta corta, GT15 y los eventos siguen con sus propias fechas.
+     Antes este día se apagaba entero y el sábado 19 salía vacío, como si
+     todo estuviera libre. Que carrera solo tenga clase el 15 y el 16 lo
+     decide vigenteEn: su vigencia termina con el ciclo. */
+  if(s>=CICLO.s17ini && s<=CICLO.s17fin) return true;
   if(s > CICLO.s17fin) return !enReceso(s);
-  return CICLO.s17clases.indexOf(s)>=0;
+  return false;
 }
 function semanaDe(s){
   if(s>=CICLO.s17ini && s<=CICLO.s17fin) return 17;
@@ -1410,7 +1416,7 @@ function abrirDictado(p){
             ': no se dicta en feriado.</div>';
     }
     if(a.hasta >= CICLO.s17ini && a.desde <= CICLO.s17fin){
-      g2 += '<div style="margin-top:5px;font-size:12px;opacity:.62">La semana 17 es de sustentaciones. Solo el 15 y el 16 de diciembre hay clase, y solo para los cursos que no la tuvieron en la semana de evaluación.</div>';
+      g2 += '<div style="margin-top:5px;font-size:12px;opacity:.62">La semana 17 es de sustentaciones para carrera: solo el 15 y el 16 de diciembre hay clase, y solo para los cursos que no la tuvieron en la semana de evaluación. La oferta corta, GT15 y los eventos siguen con sus fechas.</div>';
     }
     el('rCal').innerHTML = g2;
     var b1 = el('calAtras'), b2 = el('calAdel');
@@ -2490,7 +2496,10 @@ function vAlertas(){
   var sinAmb = act.filter(function(p){ return !p.aula || p.aula==='POR DEFINIR'; });
   var bajas = vigente().filter(function(p){ return p.activo!=='SÍ'; });
   /* Programados que esta semana no corren: o ya vencieron, o aún no arrancan. */
-  var fuera = vigente().filter(function(p){ return p.activo==='SÍ' && p.hayClase && p.enFecha===false; });
+  /* En la semana 17 no se listan los dictados que cerraron con el ciclo:
+     no es una alerta, es el fin normal de carrera. */
+  var fuera = vigente().filter(function(p){ return p.activo==='SÍ' && p.hayClase && p.enFecha===false &&
+    !(p.fechaRef > CICLO.fin && p.fechaRef <= CICLO.s17fin && vigenciaDe(p).hasta === CICLO.fin); });
   var hoy = hoyIso();
   var vencen = activos().filter(function(p){
     var v = vigenciaDe(p);

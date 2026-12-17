@@ -599,6 +599,22 @@ function esDiaDeClase(s){
   if(s > CICLO.s17fin) return !enReceso(s);
   return false;
 }
+/* Receso de fin de año: no se dictan los PROGRAMAS (carrera, PEC, talleres
+   que vienen corriendo), pero sí lo que se reservó para esas fechas:
+   eventos, desfiles, promotoría, o un dictado cuya vigencia empieza dentro
+   del receso. Antes el receso apagaba el día entero y esas reservas no se
+   veían en Panorama ni en la Grilla, aunque la sala sí las tenía. */
+function hayActividad(s){
+  if(esDiaDeClase(s)) return true;
+  return enReceso(s) && !esFeriado(s) && idxDia(s) !== 6;
+}
+function recesoDe(s){ return (RECESOS || []).filter(function(r){ return s >= r[0] && s <= r[1]; })[0] || null; }
+function seDaEnReceso(p, s){
+  var r = recesoDe(s); if(!r) return false;
+  if(p.esEvento || p.tipo === 'EVENTO' || /^EVT-/i.test(p.seccion || '')) return true;
+  var d = vigenciaDe(p).desde;
+  return !!d && d >= r[0];
+}
 function semanaDe(s){
   if(s>=CICLO.s17ini && s<=CICLO.s17fin) return 17;
   if(s < CICLO.ini) return 1;
@@ -805,7 +821,7 @@ function vigente(sem){
     var c = aplicable(p.id, f);
     var q = {}; for(var k in p) q[k]=p[k];
     q.fechaRef = f;
-    q.hayClase = esDiaDeClase(f);
+    q.hayClase = esDiaDeClase(f) || (hayActividad(f) && seDaEnReceso(p, f));
     q.enFecha  = q.hayClase && vigenteEn(p, f);
     q.feriado  = esFeriado(f);
     if(!c) return q;
@@ -863,9 +879,9 @@ function eventos(sem){
       cruce:'', programa:c.area||'Otra', grupo:'', alumnos:c.alumnos||'', estado:'OK', esEvento:true,
       vigDesde:c.desde||null, vigHasta:c.hasta||null,
       fechaRef:fechaDe(dia, sem),
-      hayClase:esDiaDeClase(fechaDe(dia, sem)),
+      hayClase:hayActividad(fechaDe(dia, sem)),
       feriado:esFeriado(fechaDe(dia, sem)),
-      enFecha: !deBaja && esDiaDeClase(fechaDe(dia, sem)) &&
+      enFecha: !deBaja && hayActividad(fechaDe(dia, sem)) &&
                fechaDe(dia, sem) >= (c.desde||CICLO.ini) &&
                fechaDe(dia, sem) <= (c.hasta||CICLO.fin)
     };
@@ -1807,7 +1823,7 @@ function avisoTope(st, fechas){
     ? '<div class="aviso" style="margin:0 0 12px">Se muestran las primeras '+MAX_FECHAS_VISTA+' fechas (hasta el '+esc(corta(fechas[fechas.length-1]))+'). Acorta el rango para ver el resto.</div>'
     : '';
 }
-function actDeFecha(f){ return esDiaDeClase(f) ? activosEnFecha(f) : []; }
+function actDeFecha(f){ return hayActividad(f) ? activosEnFecha(f) : []; }
 
 function vPanorama(){
   /* Dos lecturas: la semana académica (por defecto, se navega con la barra de
@@ -1958,7 +1974,7 @@ function vGrilla(){
     return '<div style="margin:'+(idx?'26px':'2px')+' 0 4px;display:flex;align-items:baseline;gap:10px;flex-wrap:wrap">' +
       '<h3 style="font-size:19px">'+esc(larga(x.f).charAt(0).toUpperCase()+larga(x.f).slice(1))+'</h3>' +
       (fer ? '<span class="tag tag-accent-2">Feriado · '+esc(fer)+' · no se dicta</span>'
-           : enReceso(x.f) ? '<span class="tag tag-neutral">Receso de fin de año · no se dicta</span>'
+           : enReceso(x.f) ? '<span class="tag tag-neutral">Receso de fin de año · sin programas'+(x.act.length ? '; '+x.act.length+' reserva(s) o evento(s)' : '')+'</span>'
            : '<span style="font-size:13px;opacity:.6">'+x.act.length+' dictado(s)</span>') + '</div>';
   }
 
@@ -3024,7 +3040,7 @@ function pintarSemana(){
   if(n===17) g += '<span class="tag tag-neutral">Carrera: solo el 15 y el 16, para los cursos que no tuvieron clase en evaluación. Oferta corta, GT15 y eventos siguen</span>';
   if(fuera){
     var rec = [0,1,2,3,4,5].some(function(k){ return enReceso(masDias(lu, k)); });
-    g += '<span class="tag tag-neutral">' + (rec ? 'Receso de fin de año: no se dicta'
+    g += '<span class="tag tag-neutral">' + (rec ? 'Receso de fin de año: no se dictan programas; sí se ven eventos y reservas'
          : 'Fuera del ciclo: solo oferta corta y lo que tenga fechas propias') + '</span>';
   }
   el('barraSemana').innerHTML = g;
@@ -3977,7 +3993,7 @@ function matrizDisponibilidad(){
   var fechas = fechasDisponibilidad();
   var minAf = parseInt(S.dpAforo, 10);
   var porFecha = {};
-  fechas.forEach(function(f){ porFecha[f] = esDiaDeClase(f) ? activosEnFecha(f) : []; });
+  fechas.forEach(function(f){ porFecha[f] = hayActividad(f) ? activosEnFecha(f) : []; });
   var ambientes = D.aulas.filter(function(x){
     if(S.dpTipo && S.dpTipo !== 'Cualquiera' && x.tipo !== S.dpTipo) return false;
     if(!isNaN(minAf)){ var af = parseInt(x.aforo, 10); if(isNaN(af) || af < minAf) return false; }
@@ -3987,7 +4003,7 @@ function matrizDisponibilidad(){
     var fila = {aula: x.aula, tipo: x.tipo, aforo: x.aforo, celdas: {}, libres: 0, clases: 0};
     fechas.forEach(function(f){
       var c = {estado:'libre', choques:[]};
-      if(!esDiaDeClase(f)){ c.estado = esFeriado(f) ? 'feriado' : 'sinclase'; }
+      if(!hayActividad(f)){ c.estado = esFeriado(f) ? 'feriado' : 'sinclase'; }
       else {
         fila.clases++;
         c.choques = porFecha[f].filter(function(p){
@@ -4047,7 +4063,7 @@ function vDisponibilidad(){
          var n = filas.filter(function(x){ return x.celdas[f].estado==='libre'; }).length, fer = esFeriado(f);
          return '<th style="white-space:nowrap">'+esc(DIAS[idxDia(f)].slice(0,3))+' '+esc(corta(f)) +
            '<br><span style="font-weight:400;opacity:.7;text-transform:none;letter-spacing:0">' +
-           (fer ? 'feriado' : (esDiaDeClase(f) ? n+' libre(s)' : 'sin clases')) + '</span></th>';
+           (fer ? 'feriado' : (hayActividad(f) ? n+' libre(s)' : 'sin clases')) + '</span></th>';
        }).join('') + '</tr></thead><tbody>';
   filas.forEach(function(f){
     g += '<tr><td style="'+fija+'"><strong>'+esc(f.aula)+'</strong>'+(equipoDe(f.aula) ? '<br><span style="font-size:11.5px;opacity:.7;font-weight:400">'+esc(equipoDe(f.aula))+'</span>' : '')+'</td>' +
@@ -5422,7 +5438,7 @@ function repCalcular(desde, hasta){
   function aulaDe(x){ return R.aulas[x] ? x : (alias[norm(x)] || alias[norm(x).replace(/\s*\d+$/,'').trim()] || x); }
   var cacheV = {}, f = desde, tope = 0;
   while(f <= hasta && tope++ < 400){
-    if(esDiaDeClase(f)){
+    if(hayActividad(f)){
       R.fechas.push(f);
       var sem = semanaDe(f), d = diaDe(f);
       var w = R.semanas[sem] = R.semanas[sem] || {sem:sem, min:0, cap:0, cat:{}, dias:0, desde:f, hasta:f};
